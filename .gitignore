@@ -24,5 +24,4 @@ htmlcov/
 # Local working notes, never committed
 tmp/
 docs/design
-AGENTS.md
 SESSION.md
