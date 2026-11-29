@@ -67,6 +67,15 @@ strict = true
 module = "tests.*"
 disallow_untyped_defs = false
 
+# Read by Pylance in the editor. CI gates on mypy, not pyright; "standard"
+# because strict mode flags every docker-py return, which is dict[Any, Any].
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.11"
+venvPath = "."
+venv = ".venv"
+typeCheckingMode = "standard"
+
 [tool.pytest.ini_options]
 minversion = "8.0"
 addopts = "-ra -q --strict-markers --strict-config"
