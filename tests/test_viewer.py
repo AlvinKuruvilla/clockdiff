@@ -97,8 +97,11 @@ def test_moving_through_the_table_moves_every_pane() -> None:
 def test_clicking_a_lane_selects_it() -> None:
     async def steps(report: ReportApp, pilot: Pilot[None]) -> None:
         timeline = report.query_one(Timeline)
-        # Row 0 is the ruler; search is the eighth lane by name.
-        await pilot.click(Timeline, offset=(3, 8))
+        # Row 0 is the ruler, then each lane and a blank row: search, the
+        # eighth lane by name, is on row 15, and row 14 is the gap above it.
+        await pilot.click(Timeline, offset=(3, 14))
+        assert report.selected == "api"
+        await pilot.click(Timeline, offset=(3, 15))
         assert report.selected == "search"
         assert rows(report)[report.query_one(DataTable).cursor_row] == "search"
         assert timeline.selected == "search"
@@ -117,6 +120,9 @@ def test_the_selection_highlight_stays_on_the_name() -> None:
         selected = drawn.renderables[1]
         assert isinstance(selected, Text)
         assert str(selected.style) == ""
+        # The gap after it, so adjacent lanes do not merge into one bar.
+        gap = drawn.renderables[2]
+        assert isinstance(gap, Text) and gap.plain == ""
 
     drive(steps)
 
@@ -165,3 +171,19 @@ def test_report_opens_the_view_only_on_a_terminal(
 
     assert runner.invoke(app, ["report", str(FIXTURE)]).exit_code == 0
     assert opened == [True]
+
+
+def test_the_inspector_says_what_each_bar_on_the_row_means() -> None:
+    # The legend names a colour but not what it means, so "dead" told the
+    # reader nothing. The selected row's bars are spelled out instead.
+    async def steps(report: ReportApp, pilot: Pilot[None]) -> None:
+        await pilot.press("down", "down", "down")
+        assert report.selected == "postgres"
+        content = report.query_one("#inspector", Static).content
+        assert isinstance(content, Group)
+        text = plain(content)
+        # Times print at the text report's 10ms resolution: 412ms is 410ms.
+        assert "boot 210ms → 410ms (200ms): starting up" in text
+        assert "dead 410ms → 5.31s (4.9s): ready, but Docker had not run" in text
+
+    drive(steps)

@@ -125,9 +125,11 @@ timeline, coloured by what it was doing: waiting on a dependency, booting,
 dead (its probe had passed and Docker had not yet noticed), probing and never
 passing, running. Below it, a table ranks the services by when each was ready
 to the services waiting on it, so the one holding up the stack is the first
-row even when the time was spent in something it waited on. Selecting a
-service lists its `depends_on` edges, the one actually holding it first, and
-the services it held up.
+row even when the time was spent in something it waited on. A bar wide enough
+to hold it is labelled with its kind and duration, such as `dead 4.77s`.
+Selecting a service lists its bars in words, each with what that colour means,
+then its `depends_on` edges, the one actually holding it first, and the
+services it held up.
 
 | key | does |
 |---|---|

@@ -132,7 +132,56 @@ def test_an_open_span_stops_at_the_last_observed_moment() -> None:
         axis_end=ms(1000),
     )
 
-    assert drawn.plain == "█████     "
+    # An open span is labelled with its kind alone: it has no duration.
+    assert drawn.plain == "█ran█     "
+
+
+def test_a_wide_bar_says_what_it_is_and_how_long() -> None:
+    # 40 cells over 4s, 100ms a cell: postgres's two spans from the
+    # storefront fixture. Boot fills cells 0-3, too few for its label. The
+    # edge at 412ms falls in cell 4 and keeps its eighth block; cell 5 pads;
+    # the label starts at cell 6.
+    drawn = render_lane(
+        lane(
+            Span(SpanKind.BOOT, ms(0), ms(412)),
+            Span(SpanKind.DEAD, ms(412), ms(4000)),
+        ),
+        Window(ms(0), ms(4000)),
+        width=40,
+        axis_end=ms(4000),
+    )
+
+    assert drawn.plain == "████▏█dead 3.59s" + "█" * 24
+    assert drawn.spans[6].style == Style(
+        color="#ffffff", bgcolor=COLOURS[SpanKind.DEAD], bold=True
+    )
+
+
+@pytest.mark.parametrize(
+    ("width", "label"),
+    [
+        # 12 cells, room for 10: "dead 1.2s" fits.
+        (12, "dead 1.2s"),
+        # 7 cells, room for 5: the duration goes, the kind stays.
+        (7, "dead"),
+        # 5 cells, room for 3: nothing, rather than a cropped "de…".
+        (5, None),
+    ],
+)
+def test_a_label_too_long_for_its_bar_drops_its_duration_then_itself(
+    width: int, label: str | None
+) -> None:
+    drawn = render_lane(
+        lane(Span(SpanKind.DEAD, ms(0), ms(1200))),
+        Window(ms(0), ms(1200)),
+        width=width,
+        axis_end=ms(1200),
+    )
+
+    if label is None:
+        assert set(drawn.plain) == {"█"}
+    else:
+        assert drawn.plain == "█" + label + "█" * (width - 1 - len(label))
 
 
 def test_probing_is_shaded_so_it_does_not_read_as_dead_time() -> None:

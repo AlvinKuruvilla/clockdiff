@@ -9,7 +9,8 @@ screen, top to bottom, drawn here in ASCII (the real one uses block glyphs):
   +-- timeline ---------------------------------------------------+
   |            |0s         |5s         |10s        |15s           |  ruler
   | api        ..=================###======                       |  one row
-  | cache      ..####===                                          |  per lane
+  |                                                               |  per lane,
+  | cache      ..####===                                          |  a gap between
   +---------------------------------------------------------------+
   = boot  # dead  . create  ...                                      legend
   +-- cost ----------------------++-- inspector ------------------+
@@ -47,7 +48,7 @@ from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import DataTable, Footer, Static
 
-from clockdiff.lanes import Lane, Profile, SpanKind, dead_time_reason
+from clockdiff.lanes import MEANING, Lane, Profile, SpanKind, dead_time_reason
 from clockdiff.report import short
 from clockdiff.timeline import (
     COLOURS,
@@ -151,8 +152,18 @@ class Timeline(Widget):
         self.name_width = max((len(lane.name) for lane in profile.lanes), default=0) + 2
         self.set_reactive(Timeline.window, full(profile.duration))
 
+    # Rows, top down: the ruler, then each lane followed by a blank row. The
+    # blank keeps adjacent lanes from reading as one thick bar where their
+    # colours meet. The last lane needs none.
     def get_content_height(self, container: Size, viewport: Size, width: int) -> int:
-        return len(self.profile.lanes) + 1
+        return max(1, 2 * len(self.profile.lanes))
+
+    def lane_at(self, y: int) -> int | None:
+        """The index of the lane drawn on row `y`, or None for the ruler or a gap."""
+        index, gap = divmod(y - 1, 2)
+        if y < 1 or gap or index >= len(self.profile.lanes):
+            return None
+        return index
 
     @property
     def track(self) -> int:
@@ -177,6 +188,8 @@ class Timeline(Widget):
             row.append_text(
                 render_lane(lane, self.window, self.track, self.profile.duration)
             )
+            if len(rows) > 1:
+                rows.append(Text())
             rows.append(row)
         return Group(*rows)
 
@@ -205,9 +218,8 @@ class Timeline(Widget):
         self.zoom(1 / _ZOOM_STEP, self.at_column(event.x))
 
     def on_click(self, event: events.Click) -> None:
-        # Row 0 is the ruler.
-        index = event.y - 1
-        if 0 <= index < len(self.profile.lanes):
+        index = self.lane_at(event.y)
+        if index is not None:
             app = self.app
             assert isinstance(app, ReportApp)
             app.select(self.profile.lanes[index].name)
@@ -245,21 +257,25 @@ def inspect(profile: Profile, lane: Lane) -> RenderableType:
     if reason is not None:
         lines.append(Text(f"no dead time: {reason}", style="dim"))
 
-    moments = [
-        ("created", service.created),
-        ("started", service.start),
-        ("probe passed", service.predicate_true),
-        ("declared healthy", service.declared_healthy),
-        ("declared unhealthy", service.declared_unhealthy),
-        ("accepting", service.accepting),
-        ("exited", service.exited),
-    ]
-    seen = [
-        f"{label} {short(moment - profile.run.t0)}"
-        for label, moment in moments
-        if moment is not None
-    ]
-    lines.append(Text(" · ".join(seen) or "nothing observed", style="dim"))
+    # The lane's bars in words, one per span: what each colour on this row
+    # means, read from the row the reader has selected. A timeline has no
+    # hover in a terminal, so selection stands in for it.
+    lines.append(Text("\nits bars, left to right", style="bold"))
+    if not lane.spans:
+        lines.append(Text("  nothing observed", style="dim"))
+    for span in lane.spans:
+        end = "still going" if span.end is None else short(span.end)
+        took = "" if span.end is None else f" ({short(span.end - span.start)})"
+        glyph = "░" if span.kind is SpanKind.PROBING else "█"
+        lines.append(
+            Text.assemble(
+                "  ",
+                (glyph, Style(color=COLOURS[span.kind])),
+                (f" {span.kind.value}", "bold"),
+                f" {short(span.start)} → {end}{took}: ",
+                (MEANING[span.kind], "dim"),
+            )
+        )
 
     waits = waited_on(profile, lane.name)
     if waits:
