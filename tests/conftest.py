@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 import docker
@@ -29,24 +29,33 @@ def corpus() -> Path:
 
 
 @pytest.fixture
-def running_container() -> Iterator[tuple[docker.APIClient, str]]:
-    """Start an idle alpine container and yield an API client and its ID.
-
-    Skips the test when no daemon answers. The container is killed on
-    teardown, and `remove=True` deletes it once killed.
-    """
+def docker_api() -> docker.APIClient:
+    """Return a low-level client, skipping the test when no daemon answers."""
     try:
         client = docker.from_env()
         client.ping()
     except docker.errors.DockerException as err:
         pytest.skip(f"no Docker daemon: {err}")
-    container = client.containers.run(
-        "alpine:3", ["sleep", "300"], detach=True, remove=True
-    )
-    # The stubs type `id` as optional; a container the daemon just started
-    # always has one.
-    assert container.id is not None
-    try:
-        yield client.api, container.id
-    finally:
-        container.kill()
+    return client.api
+
+
+@pytest.fixture
+def start_container(
+    docker_api: docker.APIClient,
+) -> Iterator[Callable[[Sequence[str]], str]]:
+    """Yield a function that runs a command in a new alpine container.
+
+    It returns the container's ID once the container is running. Every
+    container it started is removed on teardown.
+    """
+    started: list[str] = []
+
+    def start(command: Sequence[str]) -> str:
+        created = docker_api.create_container("alpine:3", list(command))
+        started.append(created["Id"])
+        docker_api.start(created["Id"])
+        return str(created["Id"])
+
+    yield start
+    for container_id in started:
+        docker_api.remove_container(container_id, force=True)
