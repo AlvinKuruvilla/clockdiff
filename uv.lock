@@ -287,6 +287,7 @@ source = { editable = "." }
 dependencies = [
     { name = "docker" },
     { name = "pydantic" },
+    { name = "rich" },
     { name = "typer" },
 ]
 
@@ -304,6 +305,7 @@ dev = [
 requires-dist = [
     { name = "docker", specifier = ">=7.2.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "rich", specifier = ">=15.0.0" },
     { name = "typer", specifier = ">=0.29.3" },
 ]
 

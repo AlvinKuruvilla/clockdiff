@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import io
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from clockdiff.check import Finding, Summary
-from clockdiff.report import write_check
+from clockdiff.model import Condition, Dependency, Run
+from clockdiff.report import write_check, write_profile
 
 
 def render(findings: list[Finding], summary: Summary) -> str:
@@ -48,3 +49,70 @@ def test_no_healthcheck_says_no_gap_is_possible() -> None:
 
     assert "4 services, none with a healthcheck" in got
     assert "Nothing here can show a quantization gap" in got
+
+
+START = datetime(2026, 8, 10, 9, 0, 0, tzinfo=UTC)
+
+
+def profile(run: Run) -> str:
+    out = io.StringIO()
+    write_profile(out, run)
+    return out.getvalue()
+
+
+def test_profile_names_every_service_it_could_not_measure() -> None:
+    # A stack that is already up produces no events, so the run comes back
+    # empty. Printing nothing would read as a stack with no startup cost.
+    run = Run(project="precogly", t0=START, already_running=["db", "backend"])
+
+    got = profile(run)
+
+    assert "db       already running, not measured" in got
+    assert "backend  already running, not measured" in got
+    assert "docker compose -p precogly down" in got
+
+
+def test_profile_flags_partial_runs() -> None:
+    # A service compose left alone must not be confused with one that started
+    # instantly, and a measured one must not be listed as skipped.
+    run = Run(project="precogly", t0=START, already_running=["backend", "db"])
+    run.service("backend").start = START
+
+    got = profile(run)
+
+    assert "backend  already running" not in got
+    assert "db       already running, not measured" in got
+
+
+def test_blocked_is_reported_even_when_its_length_is_unknown() -> None:
+    # A container compose starts rather than creates emits no create event,
+    # so how long it was held is unknown. Dropping the row would read as a
+    # service that waited for nothing.
+    run = Run(project="demo", t0=START)
+    db = run.service("db")
+    db.start = db.declared_healthy = START
+    api = run.service("api")
+    api.start = START
+    api.set_depends_on([Dependency("db", Condition.HEALTHY)])
+
+    assert "blocked on db, for how long is unknown" in profile(run)
+
+
+def test_durations_round_half_away_from_zero() -> None:
+    # Go's Duration.Round, which the Go version printed with. Python's round()
+    # rounds a half to even and would print 4.9s for the first gap. The second
+    # gap is negative: Docker's probe passed 5 ms before clockdiff's.
+    run = Run(project="demo", t0=START)
+    slow = run.service("slow")
+    slow.start = START
+    slow.predicate_true = START + timedelta(milliseconds=100)
+    slow.declared_healthy = START + timedelta(milliseconds=5005)
+    early = run.service("early")
+    early.start = START
+    early.predicate_true = START + timedelta(milliseconds=4925)
+    early.declared_healthy = START + timedelta(milliseconds=4920)
+
+    got = profile(run)
+
+    assert "slow   ready 100ms, declared healthy 5.01s, 4.91s dead" in got
+    assert "early  ready 4.93s, declared healthy 4.92s, -10ms dead" in got
