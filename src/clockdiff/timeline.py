@@ -37,7 +37,8 @@ from datetime import timedelta
 from rich.style import Style
 from rich.text import Text
 
-from clockdiff.lanes import Lane, SpanKind
+from clockdiff.lanes import Lane, Span, SpanKind
+from clockdiff.report import short
 
 # Below this the axis is all rounding error and the labels stop meaning
 # anything. Copied from the React viewer.
@@ -137,20 +138,65 @@ def render_lane(lane: Lane, window: Window, width: int, axis_end: timedelta) -> 
         for span in lane.spans
     ]
 
-    def kind_at(t: float) -> SpanKind | None:
-        for kind, start, end in bounds:
+    def span_at(t: float) -> Span | None:
+        for span, (_, start, end) in zip(lane.spans, bounds, strict=True):
             if start <= t < end:
-                return kind
+                return span
         return None
 
-    text = Text(no_wrap=True, overflow="crop")
+    def kind_at(t: float) -> SpanKind | None:
+        span = span_at(t)
+        return None if span is None else span.kind
+
+    cells: list[tuple[str, Style]] = []
+    # The span filling each cell completely, or None at an edge or a gap.
+    # Labels are written only over these, so an edge keeps its eighth block.
+    filled: list[Span | None] = []
     for cell in range(width):
         left = origin + cell * per_cell
         # Sampled at the middle of each eighth.
         eighths = [kind_at(left + (n + 0.5) / 8 * per_cell) for n in range(8)]
-        glyph, style = _cell(eighths)
+        cells.append(_cell(eighths))
+        first, last = span_at(left + per_cell / 16), span_at(left + per_cell * 15 / 16)
+        filled.append(first if first is not None and first is last else None)
+
+    _label(cells, filled)
+    text = Text(no_wrap=True, overflow="crop")
+    for glyph, style in cells:
         text.append(glyph, style)
     return text
+
+
+def _label(cells: list[tuple[str, Style]], filled: list[Span | None]) -> None:
+    """Write each span's kind, and its duration if it fits, inside its bar.
+
+    As Chrome DevTools' flame chart does, the label starts at the bar's
+    visible left edge, after one cell of padding, so labels line up down a
+    column. A label too long for the bar loses its duration, then itself:
+    "dead 4.77s", then "dead", then nothing. A cropped "de…" names nothing.
+    White text on every span colour: each scores under 180 on the YIQ
+    brightness Perfetto uses to choose between black and white.
+    """
+    cell = 0
+    while cell < len(filled):
+        span = filled[cell]
+        run = cell
+        while run < len(filled) and span is not None and filled[run] is span:
+            run += 1
+        if span is None:
+            cell += 1
+            continue
+        room = run - cell - 2
+        duration = None if span.end is None else short(span.end - span.start)
+        for label in (f"{span.kind.value} {duration}", span.kind.value):
+            if duration is None and label != span.kind.value:
+                continue
+            if len(label) <= room:
+                style = Style(color="#ffffff", bgcolor=COLOURS[span.kind], bold=True)
+                for offset, char in enumerate(label):
+                    cells[cell + 1 + offset] = (char, style)
+                break
+        cell = run
 
 
 def _cell(eighths: list[SpanKind | None]) -> tuple[str, Style]:

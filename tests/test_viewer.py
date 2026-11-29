@@ -171,3 +171,19 @@ def test_report_opens_the_view_only_on_a_terminal(
 
     assert runner.invoke(app, ["report", str(FIXTURE)]).exit_code == 0
     assert opened == [True]
+
+
+def test_the_inspector_says_what_each_bar_on_the_row_means() -> None:
+    # The legend names a colour but not what it means, so "dead" told the
+    # reader nothing. The selected row's bars are spelled out instead.
+    async def steps(report: ReportApp, pilot: Pilot[None]) -> None:
+        await pilot.press("down", "down", "down")
+        assert report.selected == "postgres"
+        content = report.query_one("#inspector", Static).content
+        assert isinstance(content, Group)
+        text = plain(content)
+        # Times print at the text report's 10ms resolution: 412ms is 410ms.
+        assert "boot 210ms → 410ms (200ms): starting up" in text
+        assert "dead 410ms → 5.31s (4.9s): ready, but Docker had not run" in text
+
+    drive(steps)

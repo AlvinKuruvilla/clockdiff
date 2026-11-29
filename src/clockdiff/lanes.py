@@ -59,6 +59,25 @@ class SpanKind(StrEnum):
     CRASHED = "crashed"
 
 
+# What each kind of span means, in the words the interactive report shows
+# beside it. A colour's name alone ("dead") does not say what happened.
+MEANING: dict[SpanKind, str] = {
+    SpanKind.CREATE: "created, with nothing holding it: Docker's own start latency",
+    SpanKind.WAIT: "held by depends_on until what it waits on met its condition",
+    SpanKind.BOOT: "starting up, until its healthcheck passed or its port accepted",
+    SpanKind.DEAD: (
+        "ready, but Docker had not run its next healthcheck yet; "
+        "start_period with a short start_interval recovers this"
+    ),
+    SpanKind.PROBING: (
+        "healthchecked and never passed, so no time here was recoverable"
+    ),
+    SpanKind.RAN: "running, with nothing further to measure",
+    SpanKind.DONE: "ran and exited cleanly",
+    SpanKind.CRASHED: "ran and exited non-zero",
+}
+
+
 @dataclass(frozen=True)
 class Span:
     """One stretch of a lane, as offsets from the run's start.

@@ -48,7 +48,7 @@ from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import DataTable, Footer, Static
 
-from clockdiff.lanes import Lane, Profile, SpanKind, dead_time_reason
+from clockdiff.lanes import MEANING, Lane, Profile, SpanKind, dead_time_reason
 from clockdiff.report import short
 from clockdiff.timeline import (
     COLOURS,
@@ -257,21 +257,25 @@ def inspect(profile: Profile, lane: Lane) -> RenderableType:
     if reason is not None:
         lines.append(Text(f"no dead time: {reason}", style="dim"))
 
-    moments = [
-        ("created", service.created),
-        ("started", service.start),
-        ("probe passed", service.predicate_true),
-        ("declared healthy", service.declared_healthy),
-        ("declared unhealthy", service.declared_unhealthy),
-        ("accepting", service.accepting),
-        ("exited", service.exited),
-    ]
-    seen = [
-        f"{label} {short(moment - profile.run.t0)}"
-        for label, moment in moments
-        if moment is not None
-    ]
-    lines.append(Text(" · ".join(seen) or "nothing observed", style="dim"))
+    # The lane's bars in words, one per span: what each colour on this row
+    # means, read from the row the reader has selected. A timeline has no
+    # hover in a terminal, so selection stands in for it.
+    lines.append(Text("\nits bars, left to right", style="bold"))
+    if not lane.spans:
+        lines.append(Text("  nothing observed", style="dim"))
+    for span in lane.spans:
+        end = "still going" if span.end is None else short(span.end)
+        took = "" if span.end is None else f" ({short(span.end - span.start)})"
+        glyph = "░" if span.kind is SpanKind.PROBING else "█"
+        lines.append(
+            Text.assemble(
+                "  ",
+                (glyph, Style(color=COLOURS[span.kind])),
+                (f" {span.kind.value}", "bold"),
+                f" {short(span.start)} → {end}{took}: ",
+                (MEANING[span.kind], "dim"),
+            )
+        )
 
     waits = waited_on(profile, lane.name)
     if waits:
