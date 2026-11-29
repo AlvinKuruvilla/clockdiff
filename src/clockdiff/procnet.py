@@ -13,7 +13,16 @@ nothing here reads it.
 
 from __future__ import annotations
 
+import re
+
 _LISTEN = "0A"
+
+# The kernel prints the local address as `%08X:%04X` in /proc/net/tcp and as
+# four `%08X` words then `:%04X` in /proc/net/tcp6. Checking that format is
+# what rejects text shaped like a row by accident: `cat: can't open '/x': No
+# such file or directory` has a first field ending in a colon and more than
+# four fields, and only its second field gives it away.
+_LOCAL_ADDRESS = re.compile(r"(?:[0-9A-F]{8}|[0-9A-F]{32}):([0-9A-F]{4})")
 
 
 def listening_ports(text: str) -> set[int]:
@@ -27,9 +36,9 @@ def listening_ports(text: str) -> set[int]:
         fields = line.split()
         if not fields or fields[0] == "sl":
             continue
-        if len(fields) < 4 or not fields[0].endswith(":"):
+        local = _LOCAL_ADDRESS.fullmatch(fields[1]) if len(fields) >= 4 else None
+        if local is None or not fields[0].endswith(":"):
             raise ValueError(f"not a /proc/net/tcp row: {line!r}")
         if fields[3] == _LISTEN:
-            _, _, port = fields[1].rpartition(":")
-            ports.add(int(port, 16))
+            ports.add(int(local.group(1), 16))
     return ports
