@@ -23,9 +23,6 @@ clockdiff = "clockdiff.main:main"
 [dependency-groups]
 dev = [
     "pytest>=8",
-    "pytest-cov>=5",
-    "hypothesis>=6",
-    "syrupy>=4",
     "ruff>=0.9",
     "mypy>=1.13",
     "pip-audit>=2.7",
@@ -70,7 +67,3 @@ disallow_untyped_defs = false
 minversion = "8.0"
 addopts = "-ra -q --strict-markers --strict-config"
 testpaths = ["tests"]
-
-[tool.coverage.run]
-source = ["src"]
-branch = true
