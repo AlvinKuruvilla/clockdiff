@@ -18,9 +18,6 @@ dist/
 .coverage
 htmlcov/
 
-# Go build output, kept until the Go tree is removed
-/clockdiff
-
 # Local working notes, never committed
 tmp/
 docs/design

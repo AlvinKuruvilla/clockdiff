@@ -81,8 +81,8 @@ def test_up_json_writes_a_run_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Off a terminal the output is the plain run file, which jq and the
-    # viewer read.
+    # Off a terminal the output is the plain run file, which jq and
+    # `runfile.loads` read.
     project = write_stack(
         """
 services:

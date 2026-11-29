@@ -2,15 +2,16 @@
 
 The run file is the contract between measuring a stack and looking at the
 measurement, so whatever reads it can be replaced without touching what
-writes it. Version 1 is the format the Go version wrote and its React viewer
-reads (`viewer/src/lib/run.ts`), and this module writes exactly that:
+writes it. Version 1 is the format the Go version wrote, and this module
+writes exactly that:
 
 1. What are the field names? camelCase, in the order the Go `Document` and
-   `Service` structs declare them, so a Python run file diffs cleanly against
-   a Go one.
-2. How is an unobserved moment written? It is left out. Not `null`: the React
-   viewer tests `stamp === undefined`, so a `null` would reach `new Date(null)`
-   and plot the moment at 1970.
+   `Service` structs declared them, so a Python run file diffs cleanly
+   against a Go one.
+2. How is an unobserved moment written? It is left out, never `null`, so the
+   file has one spelling of "unobserved" and a reader has one case to check.
+   A reader that tests only for absence would otherwise take a `null` for a
+   moment and plot it at the epoch, as the deleted React viewer did.
 3. What else is left out when empty? `alreadyRunning`, `crashLog` and
    `dependsOn`, as Go's `omitempty` did. `exitCode` is written only once the
    container has stopped: a running service would otherwise report a

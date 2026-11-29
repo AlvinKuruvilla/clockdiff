@@ -1,35 +1,29 @@
 # AGENTS.md
 
-clockdiff is being ported from Go to Python on the `python-port` branch. Until
-the Python version reproduces the Go version's measurements on a real stack,
-both trees live side by side and both run CI.
+clockdiff profiles `docker compose up`. It was written in Go and ported to
+Python; the Go version and its React viewer were deleted once the port
+reproduced their measurements on precogly. They can still be read at commit
+`098b7d6` (`git show 098b7d6:internal/runtime/events.go`), which is what the
+comments that say "copied from the Go version" refer to.
 
 ## Layout
 
-| path | what | fate |
-|---|---|---|
-| `main.go`, `view.go`, `internal/{compose,report,runtime}` | the Go implementation | deleted once the port matches it |
-| `viewer/` | React viewer; `viewer/dist` is committed because `view.go` embeds it with `//go:embed` | deleted with the Go tree; replaced by a Textual TUI |
-| `src/clockdiff/`, `tests/` | the Python port | |
-| `.github/workflows/go.yml` | Go and viewer CI | deleted with the Go tree |
-| `.github/workflows/ci.yml` | Python CI, owned by the copier template | |
+| path | what |
+|---|---|
+| `src/clockdiff/` | the package |
+| `tests/` | pytest; `tests/fixtures/run_go_*.json` were written by the Go version |
+| `.github/workflows/ci.yml` | CI, owned by the copier template |
 
 ## Validating a change
 
-Python, matching `ci.yml`:
+Matching `ci.yml`:
 
 ```sh
 uv run ruff check . && uv run ruff format --check . && uv run mypy src && uv run pytest
 ```
 
-Go and viewer, matching `go.yml`:
-
-```sh
-just ci
-```
-
-A change to `viewer/src` needs `just viewer-build` and the rebuilt
-`viewer/dist` committed with it, or CI fails on a stale bundle.
+Tests that bring up containers skip when no Docker daemon answers. Locally,
+start one before trusting a change to `engine`, `observe` or `main`.
 
 ## The corpus
 
@@ -42,11 +36,11 @@ It has a known answer: 17 services set `start_interval`, 13 of them inertly,
 all 13 in one project. `Rahona-Hosting__secrets.yml` fails to load, and
 `docker compose` rejects it too.
 
-## Rules for the port
+## Rules
 
-1. **What is the contract between the measurer and the viewer?** `run.json`,
-   `version: 1`. The Python writer must produce files the Go viewer reads and
-   the Textual viewer must read files the Go writer produced. Outcome names
+1. **What is the contract between measuring and viewing?** `run.json`,
+   `version: 1`. Run files the Go version wrote must keep loading through
+   `runfile.loads`, and the fixtures from it pin that. Outcome names
    (`healthy`, `accepting`, `no-readiness`, ...) are part of the format.
 2. **Which clock?** The host clock, at the moment each observation arrives.
    Daemon timestamps are not used. On Docker Desktop the VM clock drifts from
@@ -63,10 +57,8 @@ all 13 in one project. `Rahona-Hosting__secrets.yml` fails to load, and
    preceding six months. The command needs the Docker CLI installed but not a
    running daemon.
 5. **How is the Engine reached?** Through `docker` (docker-py), for the event
-   stream, exec probes and inspect. The Go version used the moby client for the
-   same calls.
-6. **What is the spec?** The Go tests. Translate a Go test to pytest before
-   porting the code it covers.
+   stream, exec probes and inspect. `docker compose up -d` itself runs as a
+   subprocess.
 
 ## Behaviour that looks wrong and is not
 
@@ -74,13 +66,16 @@ all 13 in one project. `Rahona-Hosting__secrets.yml` fails to load, and
   `docker-compose.override.yml` that bare discovery would load. Compose does
   the same.
 - `check` exits 1 when it reports a finding, such as an inert
-  `start_interval`, so it can gate a pre-commit hook. Load errors and bad usage
-  exit 2.
+  `start_interval`, so it can gate a pre-commit hook. Load errors, bad usage
+  and a failed `up` exit 2.
 - `start_interval` without a nonzero `start_period` has no effect: probing
   only uses the tight interval inside the start period.
+- `observe` passes no `since` to the event stream but still drops events for
+  containers it never saw created or started. The filter is for recreation,
+  not replay: see the module docstring.
 
 ## Commits
 
-Scoped commits, `<scope>: <description>`, with scopes taken from
-`git log --oneline` (`runtime`, `report`, `compose`, `viewer`, `ci`, `docs`,
-`python`).
+Scoped commits, `<scope>: <description>`, with the module as the scope
+(`engine`, `observe`, `runfile`, `report`, `main`, `compose`, ...), `ci`,
+`docs`, or `treewide`. Take the vocabulary from `git log --oneline`.

@@ -39,7 +39,7 @@ def test_run_file_round_trips() -> None:
     # Sorted, so a run file diffs against another run of the same stack.
     assert [s.name for s in doc.services] == ["api", "db", "seed"]
     api_record, db_record, seed_record = doc.services
-    # Outcome names are part of the format the viewer switches on.
+    # Outcome names are part of the format: a reader switches on them.
     assert (api_record.outcome, db_record.outcome) == ("no-readiness", "healthy")
     assert api_record.depends_on is not None
     assert [(d.service, d.condition) for d in api_record.depends_on] == [
@@ -49,8 +49,9 @@ def test_run_file_round_trips() -> None:
 
 
 def test_unobserved_moments_are_absent_not_null() -> None:
-    # The React viewer checks `stamp === undefined`. A null gets past it to
-    # `new Date(null)` and plots the moment at 1970.
+    # One spelling of "unobserved". A reader that tests only for absence
+    # takes a null for a moment and plots it at the epoch, as the React
+    # viewer did.
     run = Run(project="demo", t0=START)
     run.service("api").start = at(0)
 
