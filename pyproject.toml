@@ -13,7 +13,9 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Alvin Kuruvilla", email = "alvineasokuruvilla@gmail.com" },
 ]
-dependencies = []
+dependencies = [
+    "pydantic>=2.14.4",
+]
 
 [project.scripts]
 clockdiff = "clockdiff.main:main"
