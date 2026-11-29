@@ -16,10 +16,12 @@ from clockdiff.check import find_inert_start_intervals, summarize
 from clockdiff.compose import ComposeError, load_project
 from clockdiff.engine import connect
 from clockdiff.goduration import parse_go_duration
+from clockdiff.lanes import profile
 from clockdiff.model import Run
 from clockdiff.observe import ObserveError, observe
 from clockdiff.report import write_check, write_profile, write_summary
 from clockdiff.runfile import FORMAT_VERSION, dumps, loads, to_run
+from clockdiff.viewer import ReportApp
 
 # Exit statuses
 #
@@ -216,8 +218,17 @@ def report(
     run_file: Annotated[
         Path, typer.Argument(metavar="RUN.JSON", help="A file `record` wrote.")
     ] = DEFAULT_RUN_FILE,
+    stdio: Annotated[
+        bool,
+        typer.Option("--stdio", help="Print the text report even on a terminal."),
+    ] = False,
 ) -> None:
-    """Print where a recorded run's startup went."""
+    """Show where a recorded run's startup went.
+
+    On a terminal this opens an interactive view: the lanes on a zoomable
+    timeline, services ranked by cost, and one service's edges and moments.
+    Piped, or with --stdio, it prints the text report.
+    """
     try:
         text = run_file.read_text()
     except OSError as err:
@@ -234,7 +245,16 @@ def report(
         typer.echo(f"clockdiff: {_unreadable(run_file, err)}", err=True)
         raise typer.Exit(EXIT_ERROR) from err
 
-    write_profile(sys.stdout, to_run(doc))
+    run = to_run(doc)
+    # A TUI written into a pipe is escape codes, not a report.
+    if stdio or not _interactive():
+        write_profile(sys.stdout, run)
+        return
+    ReportApp(profile(run)).run()
+
+
+def _interactive() -> bool:
+    return sys.stdout.isatty()
 
 
 def _unreadable(run_file: Path, err: ValidationError) -> str:

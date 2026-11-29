@@ -79,7 +79,7 @@ def write_summary(out: TextIO, run: Run, written: Path, previous: Path | None) -
     from.
     """
     settled = _last_moment(run)
-    took = "" if settled is None else f" in {_short(settled - run.t0)}"
+    took = "" if settled is None else f" in {short(settled - run.t0)}"
     skipped = [name for name in run.already_running if name not in run.services]
     unmeasured = (
         f", {_count(len(skipped), 'service')} already running and not measured"
@@ -162,7 +162,7 @@ def _describe(run: Run, service: Service) -> str:
         waited_for = ", ".join(sorted(d.service for d in service.depends_on))
         blocked = run.blocked(service.name)
         if blocked is not None:
-            parts.append(f"blocked {_short(blocked)} on {waited_for}")
+            parts.append(f"blocked {short(blocked)} on {waited_for}")
         else:
             # A container compose starts rather than creates emits no create
             # event, so how long it was held is unknown. Saying nothing would
@@ -180,7 +180,7 @@ def _describe(run: Run, service: Service) -> str:
             unhealthy = _since_start(service, service.declared_unhealthy)
             parts.append(f"declared unhealthy{_after(unhealthy)}")
         case Outcome.ACCEPTING:
-            parts.append(f"accepting connections {_short(service.serving)}")
+            parts.append(f"accepting connections {short(service.serving)}")
         case Outcome.PENDING:
             parts.append("still starting when the run ended")
         case Outcome.NO_READINESS:
@@ -194,17 +194,17 @@ def _describe(run: Run, service: Service) -> str:
 def _healthy(service: Service) -> str:
     # The dead time needs both ends. A probe that never succeeded leaves only
     # the daemon's own moment.
-    declared = _short(_since_start(service, service.declared_healthy))
+    declared = short(_since_start(service, service.declared_healthy))
     if service.gap is None:
         return f"declared healthy {declared}"
     line = (
-        f"ready {_short(service.boot)}, declared healthy {declared}, "
-        f"{_short(service.gap)} dead"
+        f"ready {short(service.boot)}, declared healthy {declared}, "
+        f"{short(service.gap)} dead"
     )
     # The port is the denominator: 4.9s dead means little without knowing the
     # whole startup it came out of.
     if service.serving is not None:
-        line += f", accepting {_short(service.serving)}"
+        line += f", accepting {short(service.serving)}"
     return line
 
 
@@ -217,7 +217,7 @@ def _since_start(service: Service, moment: datetime | None) -> timedelta | None:
 def _after(duration: timedelta | None) -> str:
     # The die event can arrive after the run stops watching, in which case
     # the crash is known but its timing is not.
-    return "" if duration is None else f" after {_short(duration)}"
+    return "" if duration is None else f" after {short(duration)}"
 
 
 # The measurement is worth tens of milliseconds at best (the probe interval
@@ -226,7 +226,7 @@ def _after(duration: timedelta | None) -> str:
 _DISPLAY_RESOLUTION = timedelta(milliseconds=10)
 
 
-def _short(duration: timedelta | None) -> str:
+def short(duration: timedelta | None) -> str:
     """Round to 10 ms and write it as Go's `Duration.String()` would.
 
     Rounds half away from zero, as Go's `Duration.Round` does. A gap can be

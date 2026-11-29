@@ -33,7 +33,7 @@ $ clockdiff record
 recorded demo: 2 services in 8.24s
 wrote clockdiff.json; read it with: clockdiff report clockdiff.json
 
-$ clockdiff report
+$ clockdiff report --stdio
   api  blocked 5.68s on db, accepting connections 2.29s
   db   ready 780ms, declared healthy 5.06s, 4.28s dead, accepting 950ms
 ```
@@ -119,6 +119,26 @@ clockdiff record                  # writes clockdiff.json
 clockdiff report                  # reads it
 clockdiff report clockdiff.json.old
 ```
+
+On a terminal, `report` opens an interactive view. Each service is a lane on a
+timeline, coloured by what it was doing: waiting on a dependency, booting,
+dead (its probe had passed and Docker had not yet noticed), probing and never
+passing, running. Below it, a table ranks the services by when each was ready
+to the services waiting on it, so the one holding up the stack is the first
+row even when the time was spent in something it waited on. Selecting a
+service lists its `depends_on` edges, the one actually holding it first, and
+the services it held up.
+
+| key | does |
+|---|---|
+| `↑` `↓` | select a service |
+| `+` `-`, mouse wheel | zoom in and out around the selected service or the pointer |
+| `←` `→` | move earlier or later |
+| `0` | show the whole run again |
+| `r` `o` `d` | rank by ready at, own time, or dead time |
+| `q` | quit |
+
+Piped, or with `--stdio`, `report` prints the text report instead.
 
 A run that fails part-way, such as a service compose cannot start, is still
 written with everything measured up to the failure. A run interrupted with
