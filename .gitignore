@@ -1,4 +1,27 @@
-clockdiff
+# Byte-compiled / optimized
+__pycache__/
+*.py[cod]
+
+# Environments
+.venv/
+.env
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Go build output, kept until the Go tree is removed
+/clockdiff
+
+# Local working notes, never committed
 tmp/
 docs/design
 AGENTS.md
