@@ -1,0 +1,19 @@
+# Records the answers given when this project was scaffolded, so the
+# template can be re-applied later with `copier update` (or `aria update`).
+# Managed by Copier — do not edit by hand.
+_src_path: /Users/alvinkuruvilla/Dev/aria/templates/python
+author_email: alvineasokuruvilla@gmail.com
+author_name: Alvin Kuruvilla
+description: A profiler for docker compose up that finds time lost to health probes
+    that would already have passed.
+include_ci: true
+include_docs: false
+include_precommit: true
+include_security_scan: true
+license: MIT
+package_name: clockdiff
+project_name: clockdiff
+project_slug: clockdiff
+project_type: cli
+python_floor: '3.11'
+type_checker: mypy

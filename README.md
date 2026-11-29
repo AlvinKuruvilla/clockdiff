@@ -4,7 +4,7 @@ clockdiff is a profiler for `docker compose up`. It finds the seconds a stack
 spends waiting on health probes that would already have passed.
 
 Docker fires a container's first health probe one full `interval` after it
-starts. A postgres ready in 530ms behind `interval: 5s` is declared unhealthy
+starts. A postgres ready in 780ms behind `interval: 5s` is declared unhealthy
 for the rest of those five seconds, and everything gated on
 `condition: service_healthy` waits it out. Across 254 real compose projects the
 median gated service loses 6.6s this way.
@@ -29,15 +29,19 @@ services:
       db:
         condition: service_healthy
 
-$ clockdiff up
-  api  blocked 5.71s on db, accepting connections 2.24s
-  db   ready 530ms, declared healthy 5.06s, 4.53s dead, accepting 740ms
+$ clockdiff record
+recorded demo: 2 services in 8.24s
+wrote clockdiff.json; read it with: clockdiff report clockdiff.json
+
+$ clockdiff report --stdio
+  api  blocked 5.68s on db, accepting connections 2.29s
+  db   ready 780ms, declared healthy 5.06s, 4.28s dead, accepting 950ms
 ```
 
-`db` was answering `pg_isready` 530ms in and Docker did not notice until 5.06s.
-Those 4.5 seconds are dead, and they do not stay on the row that caused them:
-`api` sat created but not started for 5.71s, then took 2.24s of its own. Fixing
-`db` takes roughly five seconds off the whole stack.
+`db` was answering `pg_isready` 780ms in and Docker did not notice until 5.06s.
+Those 4.3 seconds are dead, and they do not stay on the row that caused them:
+`api` sat created but not started for 5.68s, then took 2.29s of its own. Fixing
+`db` takes roughly four seconds off the whole stack.
 
 Readiness is measured rather than taken on trust. clockdiff runs each service's
 own `healthcheck.test` from the moment its container starts, so it knows when
@@ -95,23 +99,54 @@ Findings exit 1, so `check` can gate a pre-commit hook.
 ## Installing
 
 ```sh
-go install github.com/AlvinKuruvilla/clockdiff@latest
+uv tool install git+https://github.com/AlvinKuruvilla/clockdiff
 ```
 
-## Saving a run
+clockdiff reads compose files through `docker compose config`, so it needs the
+Docker CLI with the compose plugin on `PATH`.
 
-`clockdiff up --json` writes the run instead of reporting it, and
-`--export-json` writes it to a file while the report still prints:
+## Recording and reporting
+
+`clockdiff record` starts the stack and always writes the run to a file,
+`clockdiff.json` unless `-o` names another. A run costs whatever the stack
+takes to settle and its timings are not reproducible, so it is kept rather
+than printed and lost. The file already there moves to `clockdiff.json.old`,
+which keeps the run before a change to compare against. `clockdiff report`
+reads the file back, `clockdiff.json` unless given another:
 
 ```sh
-clockdiff up --json > run.json          # the run, nothing else
-clockdiff up --export-json run.json     # the report, and the run on disk
+clockdiff record                  # writes clockdiff.json
+clockdiff report                  # reads it
+clockdiff report clockdiff.json.old
 ```
 
-Prefer `--export-json` when you want both. A run costs whatever the stack
-takes to settle and its timings are not reproducible, so the second form
-cannot be had by running it again. The file is created before any container
-starts, so an unwritable path fails immediately rather than after the wait.
+On a terminal, `report` opens an interactive view. Each service is a lane on a
+timeline, coloured by what it was doing: waiting on a dependency, booting,
+dead (its probe had passed and Docker had not yet noticed), probing and never
+passing, running. Below it, a table ranks the services by when each was ready
+to the services waiting on it, so the one holding up the stack is the first
+row even when the time was spent in something it waited on. Selecting a
+service lists its `depends_on` edges, the one actually holding it first, and
+the services it held up.
+
+| key | does |
+|---|---|
+| `↑` `↓` | select a service |
+| `+` `-`, mouse wheel | zoom in and out around the selected service or the pointer |
+| `←` `→` | move earlier or later |
+| `0` | show the whole run again |
+| `r` `o` `d` | rank by ready at, own time, or dead time |
+| `q` | quit |
+
+Piped, or with `--stdio`, `report` prints the text report instead.
+
+A run that fails part-way, such as a service compose cannot start, is still
+written with everything measured up to the failure. A run interrupted with
+Ctrl-C writes nothing and leaves the previous file as it was. A directory that
+cannot be written fails before any container starts.
+
+Compose leaves a running container alone, so a service already up when
+`record` starts goes unmeasured. Bring the stack down between recordings.
 
 Timestamps are absolute and unrounded, and no derived duration is stored —
 dead time, boot time and how long a dependent was held are all differences
@@ -120,30 +155,9 @@ writer. The file carries a `version`, because the point of writing runs down
 is that whatever reads them can be replaced without touching what produces
 them.
 
-## Viewing a run
-
-`clockdiff view` serves a run file as a timeline and opens it:
-
-```sh
-clockdiff up --export-json run.json
-clockdiff view run.json
-```
-
-The lanes show where each service's startup went, and the table ranks them by
-how much of the wall clock they are on the hook for — including everything
-they waited on, which is the ordering a per-service duration cannot give you.
-Only quantization is coloured as recoverable: a service that probed until it
-timed out spent that time unrecoverably and is drawn striped, not as waste.
-
-The viewer ships inside the binary, so there is nothing to install and it
-works over SSH to a machine running the stack. The run is re-read on each
-request, so re-running the stack and refreshing shows the new measurements.
-`--http` picks the address, and `--browser=false` prints the URL instead of
-opening one.
-
 ## Naming the files
 
-Both subcommands take compose files three ways:
+`check` and `record` take compose files three ways:
 
 ```sh
 clockdiff check                              # discover, as compose does
@@ -161,4 +175,5 @@ project.
 Paths and `-f` cannot be combined, because the two would have to be ordered
 against each other and merge order decides which file wins.
 
-`up` needs a running daemon and starts your stack. `check` needs neither.
+`record` needs a running daemon and starts your stack. `check` needs only the
+Docker CLI, and `report` needs neither.

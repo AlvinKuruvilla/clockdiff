@@ -1,0 +1,17 @@
+services:
+  durations:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 90s
+      timeout: 1.5s
+      start_period: 0s
+      start_interval: 250ms
+  none:
+    image: redis:7
+    healthcheck:
+      test: ["NONE"]
+  disabled:
+    image: redis:7
+    healthcheck:
+      disable: true

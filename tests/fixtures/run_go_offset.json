@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "project": "local",
+  "startedAt": "2026-11-29T22:23:03.591282+05:30",
+  "services": [
+    {
+      "name": "api",
+      "outcome": "no-readiness",
+      "started": "2026-11-29T22:23:03.592516567+05:30",
+      "hasHealthcheck": false,
+      "expectsPort": false
+    }
+  ]
+}
