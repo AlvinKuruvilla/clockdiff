@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import os
 from datetime import timedelta
 from pathlib import Path
 
-import pytest
 from pydantic import ValidationError
 
 from clockdiff.compose import ComposeError, load_project
@@ -42,16 +40,7 @@ def test_none_test_is_inactive_like_disable() -> None:
     assert not active("disabled")
 
 
-def test_corpus_loads_and_every_failure_is_composes() -> None:
-    corpus = Path(
-        os.environ.get(
-            "CLOCKDIFF_CORPUS",
-            Path.home() / "Dev/oss/precogly/tmp/clockdiff/corpus",
-        )
-    )
-    if not corpus.is_dir():
-        pytest.skip(f"corpus not present at {corpus}")
-
+def test_corpus_loads_and_every_failure_is_composes(corpus: Path) -> None:
     loaded = 0
     ours: dict[str, str] = {}
     for path in sorted(corpus.iterdir()):

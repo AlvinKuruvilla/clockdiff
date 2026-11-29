@@ -1,8 +1,9 @@
-r"""Read durations in Go's `time.Duration` string format.
+r"""Read and write durations in Go's `time.Duration` string format.
 
 Compose serializes every duration with Go's `time.Duration.String()`: "1m30s",
 "1.5s", "250ms", "100µs". `parse_go_duration` is a port of `time.ParseDuration`
-as of the go1.27.4 toolchain (`src/time/format.go`), which accepts
+and `format_go_duration` of `Duration.String()`, both as of the go1.27.4
+toolchain (`src/time/format.go` and `src/time/time.go`). ParseDuration accepts
 
     [-+]?([0-9]*(\.[0-9]*)?[a-z]+)+
 
@@ -92,3 +93,44 @@ def parse_go_duration(text: object) -> timedelta:
 
     microseconds = total // 1_000
     return timedelta(microseconds=-microseconds if negative else microseconds)
+
+
+def format_go_duration(duration: timedelta) -> str:
+    """Write a duration the way Go's `time.Duration.String()` does.
+
+    Under a second it picks the largest unit that keeps the number at least 1
+    ("250ms", "1.5ms"); from a second up it writes hours, minutes and seconds,
+    omitting leading zero units ("1m30s", "2h0m5s"). Trailing fractional zeros
+    are dropped.
+    """
+    nanoseconds = (
+        duration.days * 86_400 + duration.seconds
+    ) * 1_000_000_000 + duration.microseconds * 1_000
+    sign = "-" if nanoseconds < 0 else ""
+    magnitude = abs(nanoseconds)
+
+    def split(value: int, digits: int) -> tuple[int, str]:
+        whole, rest = divmod(value, 10**digits)
+        fraction = f"{rest:0{digits}d}".rstrip("0") if digits else ""
+        return whole, f".{fraction}" if fraction else ""
+
+    if magnitude == 0:
+        return "0s"
+    if magnitude < 1_000_000_000:
+        if magnitude < 1_000:
+            unit, digits = "ns", 0
+        elif magnitude < 1_000_000:
+            unit, digits = "µs", 3
+        else:
+            unit, digits = "ms", 6
+        whole, fraction = split(magnitude, digits)
+        return f"{sign}{whole}{fraction}{unit}"
+
+    seconds, fraction = split(magnitude, 9)
+    text = f"{seconds % 60}{fraction}s"
+    minutes = seconds // 60
+    if minutes:
+        text = f"{minutes % 60}m{text}"
+        if hours := minutes // 60:
+            text = f"{hours}h{text}"
+    return sign + text
