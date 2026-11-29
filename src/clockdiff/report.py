@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TextIO
 
 from clockdiff.check import Finding, Summary
 from clockdiff.goduration import format_go_duration
+from clockdiff.lanes import profile
 from clockdiff.model import Outcome, Run, Service
 
 
@@ -241,3 +243,108 @@ def short(duration: timedelta | None) -> str:
     return format_go_duration(
         timedelta(microseconds=-rounded if micros < 0 else rounded)
     )
+
+
+# The metrics `diff` compares, in the order it prints them: the waste first,
+# then the costs it explains.
+_DIFF_METRICS = ("dead", "ready at", "own", "blocked")
+
+
+def write_diff(
+    out: TextIO, before: Run, after: Run, before_name: str, after_name: str
+) -> None:
+    """Compare two runs of a stack, service by service.
+
+    One section per metric and one row per service measured on either side,
+    then the whole stack's settling time. A service that changed outcome is
+    listed first, because a crash that used to be a healthy start matters
+    more than any timing. A figure missing on one side prints as "—" with no
+    change, rather than as a change from or to zero.
+    """
+    out.write(f"before  {before_name}  ({_when(before)})\n")
+    out.write(f"after   {after_name}  ({_when(after)})\n\n")
+
+    old, new = _costs(before), _costs(after)
+    names = sorted(old.keys() | new.keys())
+
+    changed = []
+    for name in names:
+        was = old[name].outcome if name in old else "not in this run"
+        now = new[name].outcome if name in new else "not in this run"
+        if was != now:
+            changed.append(f"  {name}: {was} → {now}\n")
+    if changed:
+        out.writelines(changed)
+        out.write("\n")
+
+    rows: list[tuple[str, ...]] = []
+    for metric in _DIFF_METRICS:
+        section = []
+        for name in names:
+            was_cost = old[name].costs[metric] if name in old else None
+            now_cost = new[name].costs[metric] if name in new else None
+            if was_cost is not None or now_cost is not None:
+                section.append((f"  {name}", *_change(was_cost, now_cost)))
+        if section:
+            rows.append((metric, "", "", "", ""))
+            rows.extend(section)
+    rows.append(("stack settled", *_change(_settled(before), _settled(after))))
+
+    header = ("", "before", "after", "change", "")
+    widths = [max(len(row[i]) for row in rows) for i in range(len(header))]
+    widths = [max(w, len(h)) for w, h in zip(widths, header, strict=True)]
+    for row in [header, *rows]:
+        name, *cells = row
+        line = f"{name:<{widths[0]}}" + "".join(
+            f"  {cell:>{width}}" for cell, width in zip(cells, widths[1:], strict=True)
+        )
+        out.write(line.rstrip() + "\n")
+    # Every change is printed as measured. A run is one sample with no measure
+    # of its own noise, so marking small changes `~`, as benchstat does, would
+    # imply a significance test this cannot make.
+
+
+@dataclass(frozen=True)
+class _Measured:
+    outcome: str
+    costs: dict[str, timedelta | None]
+
+
+def _costs(run: Run) -> dict[str, _Measured]:
+    return {
+        lane.name: _Measured(
+            outcome=lane.outcome.value,
+            costs={
+                "dead": lane.dead,
+                "ready at": lane.ready_at,
+                "own": lane.own,
+                "blocked": run.blocked(lane.name),
+            },
+        )
+        for lane in profile(run).lanes
+    }
+
+
+def _settled(run: Run) -> timedelta | None:
+    last = _last_moment(run)
+    return None if last is None else last - run.t0
+
+
+def _change(
+    before: timedelta | None, after: timedelta | None
+) -> tuple[str, str, str, str]:
+    shown = (_or_dash(before), _or_dash(after))
+    if before is None or after is None:
+        return (*shown, "", "")
+    delta = after - before
+    sign = "+" if delta > timedelta(0) else ""
+    percent = f"{delta / before * 100:+.1f}%" if before > timedelta(0) else ""
+    return (*shown, f"{sign}{short(delta)}", percent)
+
+
+def _or_dash(duration: timedelta | None) -> str:
+    return "—" if duration is None else short(duration)
+
+
+def _when(run: Run) -> str:
+    return f"{run.project}, {run.t0.astimezone():%Y-%m-%d %H:%M:%S}"

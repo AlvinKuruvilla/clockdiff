@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "project": "precogly",
+  "startedAt": "2026-11-29T19:25:21.468357Z",
+  "services": [
+    {
+      "name": "backend",
+      "outcome": "accepting",
+      "created": "2026-11-29T19:25:21.677866Z",
+      "started": "2026-11-29T19:25:22.432372Z",
+      "accepting": "2026-11-29T19:25:30.229784Z",
+      "hasHealthcheck": false,
+      "expectsPort": true,
+      "dependsOn": [
+        {
+          "service": "db",
+          "condition": "service_healthy"
+        }
+      ]
+    },
+    {
+      "name": "db",
+      "outcome": "healthy",
+      "created": "2026-11-29T19:25:21.626388Z",
+      "started": "2026-11-29T19:25:21.824813Z",
+      "predicateTrue": "2026-11-29T19:25:22.023477Z",
+      "declaredHealthy": "2026-11-29T19:25:22.094185Z",
+      "accepting": "2026-11-29T19:25:21.921283Z",
+      "hasHealthcheck": true,
+      "expectsPort": true
+    },
+    {
+      "name": "frontend",
+      "outcome": "accepting",
+      "created": "2026-11-29T19:25:21.739167Z",
+      "started": "2026-11-29T19:25:22.604716Z",
+      "accepting": "2026-11-29T19:25:23.042974Z",
+      "hasHealthcheck": false,
+      "expectsPort": true,
+      "dependsOn": [
+        {
+          "service": "backend",
+          "condition": "service_started"
+        }
+      ]
+    },
+    {
+      "name": "lmstudio-proxy",
+      "outcome": "no-readiness",
+      "created": "2026-11-29T19:25:21.733869Z",
+      "started": "2026-11-29T19:25:22.481390Z",
+      "hasHealthcheck": false,
+      "expectsPort": false,
+      "dependsOn": [
+        {
+          "service": "backend",
+          "condition": "service_started"
+        }
+      ]
+    }
+  ]
+}

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import io
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from clockdiff.check import Finding, Summary
 from clockdiff.model import Condition, Dependency, Run
-from clockdiff.report import write_check, write_profile
+from clockdiff.report import write_check, write_diff, write_profile
+from clockdiff.runfile import loads, to_run
 
 
 def render(findings: list[Finding], summary: Summary) -> str:
@@ -116,3 +118,83 @@ def test_durations_round_half_away_from_zero() -> None:
 
     assert "slow   ready 100ms, declared healthy 5.01s, 4.91s dead" in got
     assert "early  ready 4.93s, declared healthy 4.92s, -10ms dead" in got
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def diff(before: Run, after: Run) -> str:
+    out = io.StringIO()
+    write_diff(out, before, after, "before.json", "after.json")
+    return out.getvalue()
+
+
+def rows(text: str) -> dict[tuple[str, str], list[str]]:
+    # Each data row by (section, service): its before, after, change and
+    # percent cells, whatever the column widths.
+    found: dict[tuple[str, str], list[str]] = {}
+    section = ""
+    for line in text.splitlines():
+        if line in ("dead", "ready at", "own", "blocked"):
+            section = line
+        elif line.startswith("  "):
+            name, *cells = line.split()
+            found[(section, name)] = cells
+    return found
+
+
+def test_diff_of_precoglys_healthcheck_fix() -> None:
+    # Two real recordings of precogly, before and after db's healthcheck got
+    # start_period and start_interval. A change written after-minus-before
+    # the wrong way round, or a percentage of the wrong side, shows here.
+    before, after = (
+        to_run(loads((FIXTURES / f"run_precogly_{side}.json").read_text()))
+        for side in ("before", "after")
+    )
+
+    found = rows(diff(before, after))
+
+    assert found[("dead", "db")] == ["4.85s", "70ms", "-4.78s", "-98.5%"]
+    assert found[("blocked", "backend")] == ["5.78s", "750ms", "-5.03s", "-86.9%"]
+    assert found[("own", "backend")] == ["7.68s", "7.8s", "+110ms", "+1.5%"]
+    assert "stack settled     13.68s  8.76s  -4.92s  -36.0%" in diff(before, after)
+
+
+def test_diff_names_outcome_changes_and_never_invents_a_zero() -> None:
+    # A service that now crashes is the headline, ahead of any timing. A
+    # service missing from one run has no figure there; a change from zero
+    # would claim it had been instant.
+    before = Run(project="demo", t0=START)
+    api = before.service("api")
+    api.start, api.has_healthcheck = START, True
+    api.predicate_true = START + timedelta(milliseconds=200)
+    api.declared_healthy = START + timedelta(seconds=5)
+
+    after = Run(project="demo", t0=START)
+    api = after.service("api")
+    api.start, api.finished, api.exit_code = START, True, 1
+    api.exited = START + timedelta(seconds=1)
+    worker = after.service("worker")
+    worker.start = START
+    worker.accepting = START + timedelta(seconds=2)
+    worker.expects_port = True
+
+    text = diff(before, after)
+
+    assert text.index("api: healthy → crashed") < text.index("dead")
+    assert "worker: not in this run → accepting" in text
+    assert rows(text)[("ready at", "worker")] == ["—", "2s"]
+
+
+def test_diff_gives_no_percentage_of_a_zero_baseline() -> None:
+    # Dead time clamped to zero before, then some after: a percentage of zero
+    # is undefined, and computing one would raise.
+    def run(dead_ms: int) -> Run:
+        r = Run(project="demo", t0=START)
+        db = r.service("db")
+        db.start, db.has_healthcheck = START, True
+        db.predicate_true = START + timedelta(milliseconds=200)
+        db.declared_healthy = START + timedelta(milliseconds=200 + dead_ms)
+        return r
+
+    assert rows(diff(run(0), run(70)))[("dead", "db")] == ["0s", "70ms", "+70ms"]
