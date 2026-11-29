@@ -54,6 +54,11 @@ def start_container(docker_api: docker.APIClient) -> Iterator[StartContainer]:
     It returns the container's ID once the container is running. Every
     container it started is removed on teardown.
     """
+    # create_container does not pull, unlike `docker run` and compose, so a
+    # machine that has never pulled alpine (a fresh CI runner) fails with
+    # "No such image".
+    if not docker_api.images(name="alpine:3"):
+        docker_api.pull("alpine", tag="3")
     started: list[str] = []
 
     def start(command: Sequence[str], **options: Any) -> str:
