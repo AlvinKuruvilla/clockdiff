@@ -244,14 +244,21 @@ class Run:
         # whichever is met last.
         latest: datetime | None = None
         for dependency in service.depends_on:
-            met = self._condition_met(dependency)
+            met = self.condition_met(dependency)
             if met is None:
                 return None
             if latest is None or met > latest:
                 latest = met
         return latest
 
-    def _condition_met(self, dependency: Dependency) -> datetime | None:
+    def condition_met(self, dependency: Dependency) -> datetime | None:
+        """When `dependency`'s condition was satisfied, or None if never seen.
+
+        `service_healthy` is met when the healthcheck is declared passing,
+        which is where dead time accrues, not when the service was actually
+        ready. `service_started` is met the instant the container starts,
+        whether or not anything inside it is listening.
+        """
         service = self.services.get(dependency.service)
         if service is None:
             return None
