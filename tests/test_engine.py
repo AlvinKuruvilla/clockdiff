@@ -2,23 +2,30 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Sequence
+import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import docker
 import pytest
 
 from clockdiff.engine import (
+    already_running,
     connect,
     declared_ports,
     exec_output,
+    explain,
+    last_lines,
     probe_argv,
+    resolve_exits,
     shares_network_namespace,
+    tail_logs,
     wait_accepting,
     wait_ready,
 )
+from clockdiff.model import Run
 
-StartContainer = Callable[[Sequence[str]], str]
+StartContainer = Callable[..., str]
 
 # Containers below become ready after this long, so a track that reports
 # sooner answered from something other than the container's real state.
@@ -175,3 +182,111 @@ def test_connect_pools_a_connection_per_polling_thread(
         thread.join()
 
     assert not [r for r in caplog.records if "pool is full" in r.getMessage()]
+
+
+def test_last_lines_strips_a_tty_containers_line_endings() -> None:
+    # A TTY container's log ends lines with CRLF. Kept, the CR lands in the
+    # report and returns the cursor to the start of the line.
+    assert last_lines("one\r\n\r\ntwo\r\nthree\r\nfour\r\n", 3) == [
+        "two",
+        "three",
+        "four",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("state", "want"),
+    [
+        # States as inspect returned them on Engine 29.9.3.
+        (
+            {
+                "Running": False,
+                "ExitCode": 127,
+                "OOMKilled": False,
+                "Error": 'exec: "/no/such": stat /no/such: no such file or directory',
+            },
+            'exec: "/no/such": stat /no/such: no such file or directory',
+        ),
+        # The process wrote nothing, so the logs would be empty and the crash
+        # unexplained.
+        (
+            {"Running": False, "ExitCode": 137, "OOMKilled": True, "Error": ""},
+            "killed for exceeding its memory limit",
+        ),
+        ({"Running": False, "ExitCode": 3, "OOMKilled": False, "Error": ""}, None),
+    ],
+)
+def test_explain(state: dict[str, object], want: str | None) -> None:
+    assert explain(state) == want
+
+
+def test_tail_logs_prefers_stderr(
+    docker_api: docker.APIClient, start_container: StartContainer
+) -> None:
+    # Merging the streams would bury the error under whatever the process
+    # printed to stdout around it.
+    container_id = start_container(
+        ["sh", "-c", "echo out1; echo err1 >&2; echo out2; exit 3"]
+    )
+    docker_api.wait(container_id)
+
+    assert tail_logs(docker_api, container_id) == ["err1"]
+
+
+def test_tail_logs_reads_a_tty_containers_output(
+    docker_api: docker.APIClient, start_container: StartContainer
+) -> None:
+    # With a TTY the daemon records stderr as stdout. Asking for stderr alone
+    # finds nothing.
+    container_id = start_container(["sh", "-c", "echo boom >&2; exit 5"], tty=True)
+    docker_api.wait(container_id)
+
+    assert tail_logs(docker_api, container_id) == ["boom"]
+
+
+def test_resolve_exits_reads_each_containers_final_state(
+    docker_api: docker.APIClient, start_container: StartContainer
+) -> None:
+    # Three services: one that crashed after the event loop stopped watching,
+    # one still up whose prober never reported, and one compose never
+    # created.
+    crashed = start_container(["sh", "-c", "echo err1 >&2; exit 3"])
+    healthy = start_container(["sleep", "300"], healthcheck={"test": ["CMD", "true"]})
+    docker_api.wait(crashed)
+    run = Run(project="test", t0=datetime.now(UTC))
+    run.service("crashed").container_id = crashed
+    run.service("healthy").container_id = healthy
+    run.service("unseen")
+
+    resolve_exits(docker_api, run)
+
+    got = run.services["crashed"]
+    assert (got.finished, got.exit_code, got.crash_log) == (True, 3, ["err1"])
+    got = run.services["healthy"]
+    assert (got.finished, got.has_healthcheck) == (False, True)
+    assert not run.services["unseen"].finished
+
+
+def test_already_running_lists_only_this_projects_running_services(
+    docker_api: docker.APIClient, start_container: StartContainer
+) -> None:
+    # Two replicas of one service, as `scale` makes, count once. A stopped
+    # container and another project's are not this run's caveat. A
+    # hand-labelled container with the project label and no service label
+    # would raise KeyError if the daemon did not filter it out.
+    project = f"clockdiff-test-{uuid.uuid4().hex[:8]}"
+
+    def labels(project: str, service: str) -> dict[str, str]:
+        return {
+            "com.docker.compose.project": project,
+            "com.docker.compose.service": service,
+        }
+
+    start_container(["sleep", "300"], labels=labels(project, "web"))
+    start_container(["sleep", "300"], labels=labels(project, "web"))
+    stopped = start_container(["true"], labels=labels(project, "migrate"))
+    start_container(["sleep", "300"], labels=labels(f"{project}-other", "db"))
+    start_container(["sleep", "300"], labels={"com.docker.compose.project": project})
+    docker_api.wait(stopped)
+
+    assert already_running(docker_api, project) == ["web"]

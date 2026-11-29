@@ -23,6 +23,7 @@ from typing import Any, NamedTuple
 import docker
 import docker.errors
 
+from clockdiff.model import Run
 from clockdiff.procnet import listening_ports
 
 # How often each readiness track polls, copied from the Go version, whose
@@ -258,3 +259,145 @@ def _ticks(stop: threading.Event) -> Iterator[None]:
         if stop.wait(max(0.0, due - time.monotonic())):
             return
         yield
+
+
+# How much of a dead container's output to keep. A stack trace's last line is
+# usually the whole answer, but a shell script's is not, so a little context
+# comes with it. Copied from the Go version.
+_CRASH_LOG_LINES = 3
+
+# How many lines of log to ask the daemon for before picking a stream. Copied
+# from the Go version. The daemon counts it across both streams even when only
+# one is requested, so a stderr line older than the last 10 lines overall is
+# not seen.
+_LOG_TAIL = 10
+
+# The labels compose puts on every container it creates.
+_PROJECT_LABEL = "com.docker.compose.project"
+_SERVICE_LABEL = "com.docker.compose.service"
+
+
+def already_running(api: docker.APIClient, project: str) -> list[str]:
+    """List the project's services that have a running container, sorted.
+
+    Ask before the stack is launched: afterwards nothing tells them apart.
+    Compose leaves a running container alone, and the daemon emits no events
+    for a container nobody touched, so an untouched service looks the same as
+    one that started instantly and cost nothing.
+
+    The daemon does all the filtering. Label filters are ANDed, and the bare
+    service-label key matches only containers that carry it. A paused
+    container is left out, but it never matters: `compose up` refuses to
+    start one, so the run fails before anything is measured.
+
+    A refused request returns an empty list: it costs the report a caveat,
+    not a measurement.
+    """
+    try:
+        containers = api.containers(
+            filters={
+                "label": [f"{_PROJECT_LABEL}={project}", _SERVICE_LABEL],
+                "status": "running",
+            }
+        )
+    except docker.errors.APIError:
+        return []
+    # Replicas from `scale` share a service name.
+    return sorted({c["Labels"][_SERVICE_LABEL] for c in containers})
+
+
+def resolve_exits(api: docker.APIClient, run: Run) -> None:
+    """Record which of the run's containers were dead when it ended, and why.
+
+    A service can die after the event loop stops watching: precogly's backend
+    starts, fails an import, and exits a second after compose has returned.
+    So the die event is a timestamp when it arrives, not the record of whether
+    the container survived. The container's own state is.
+
+    Call it after the event loop, not inside it. Every timestamp in a `Run` is
+    taken when its event arrives, so an HTTP round trip in the loop would skew
+    whatever landed next.
+    """
+    for service in run.services.values():
+        if not service.container_id:
+            continue
+        try:
+            inspected = api.inspect_container(service.container_id)
+        except docker.errors.APIError:
+            continue
+
+        # A run cut short by a compose failure can end before a prober has
+        # reported, leaving has_healthcheck unset on a container that has
+        # one. The inspect is already in hand.
+        healthcheck = (inspected.get("Config") or {}).get("Healthcheck")
+        if healthcheck:
+            service.has_healthcheck = probe_argv(healthcheck.get("Test")) is not None
+
+        state = inspected.get("State")
+        if not state or state["Running"]:
+            continue
+        service.finished = True
+        service.exit_code = state["ExitCode"]
+        if service.exit_code != 0:
+            reason = explain(state)
+            service.crash_log = (
+                [reason] if reason else tail_logs(api, service.container_id)
+            )
+
+
+def explain(state: Mapping[str, Any]) -> str | None:
+    """Return the daemon's own reason a container died, if it recorded one.
+
+    A container dies in one of three ways, and the daemon records a reason
+    for two:
+
+    1. The runtime never started the process. `State.Error` carries the OCI
+       message, and there are no logs, because nothing ran.
+    2. The kernel killed it for exceeding its memory limit. `OOMKilled` is
+       set, and the process rarely gets to say anything.
+    3. The process ran and exited non-zero. The daemon knows only the code,
+       so this returns None and the container's own output is the record.
+    """
+    if state.get("Error"):
+        return str(state["Error"])
+    if state.get("OOMKilled"):
+        return "killed for exceeding its memory limit"
+    return None
+
+
+def tail_logs(api: docker.APIClient, container_id: str) -> list[str]:
+    """Return the last few lines a container wrote, preferring stderr.
+
+    docker-py's `logs` merges the two streams, so each is asked for on its
+    own. Two filtered requests pick the same lines as Go's one request split
+    by `stdcopy`, since the daemon applies the tail before filtering. A TTY
+    container writes everything to stdout, which the fallback covers; Go's
+    `stdcopy` fails on a TTY stream and returned nothing.
+
+    `attach(logs=True, demux=True)` would split the streams in one call, but
+    it takes no tail, and on a container that restarts between the inspect
+    and the attach, it reads the live stream until the container next exits.
+    """
+    for stream in ("stderr", "stdout"):
+        try:
+            raw = api.logs(
+                container_id,
+                stdout=stream == "stdout",
+                stderr=stream == "stderr",
+                tail=_LOG_TAIL,
+            )
+        except docker.errors.APIError:
+            return []
+        lines = last_lines(raw.decode(errors="replace"), _CRASH_LOG_LINES)
+        if lines:
+            return lines
+    return []
+
+
+def last_lines(text: str, n: int) -> list[str]:
+    """Return the final `n` non-blank lines of `text`, without trailing CR.
+
+    A TTY container's output ends its lines with CRLF.
+    """
+    kept = [line.rstrip("\r") for line in text.split("\n") if line.strip()]
+    return kept[-n:]
