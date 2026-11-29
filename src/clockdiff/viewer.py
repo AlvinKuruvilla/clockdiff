@@ -9,7 +9,8 @@ screen, top to bottom, drawn here in ASCII (the real one uses block glyphs):
   +-- timeline ---------------------------------------------------+
   |            |0s         |5s         |10s        |15s           |  ruler
   | api        ..=================###======                       |  one row
-  | cache      ..####===                                          |  per lane
+  |                                                               |  per lane,
+  | cache      ..####===                                          |  a gap between
   +---------------------------------------------------------------+
   = boot  # dead  . create  ...                                      legend
   +-- cost ----------------------++-- inspector ------------------+
@@ -151,8 +152,18 @@ class Timeline(Widget):
         self.name_width = max((len(lane.name) for lane in profile.lanes), default=0) + 2
         self.set_reactive(Timeline.window, full(profile.duration))
 
+    # Rows, top down: the ruler, then each lane followed by a blank row. The
+    # blank keeps adjacent lanes from reading as one thick bar where their
+    # colours meet. The last lane needs none.
     def get_content_height(self, container: Size, viewport: Size, width: int) -> int:
-        return len(self.profile.lanes) + 1
+        return max(1, 2 * len(self.profile.lanes))
+
+    def lane_at(self, y: int) -> int | None:
+        """The index of the lane drawn on row `y`, or None for the ruler or a gap."""
+        index, gap = divmod(y - 1, 2)
+        if y < 1 or gap or index >= len(self.profile.lanes):
+            return None
+        return index
 
     @property
     def track(self) -> int:
@@ -177,6 +188,8 @@ class Timeline(Widget):
             row.append_text(
                 render_lane(lane, self.window, self.track, self.profile.duration)
             )
+            if len(rows) > 1:
+                rows.append(Text())
             rows.append(row)
         return Group(*rows)
 
@@ -205,9 +218,8 @@ class Timeline(Widget):
         self.zoom(1 / _ZOOM_STEP, self.at_column(event.x))
 
     def on_click(self, event: events.Click) -> None:
-        # Row 0 is the ruler.
-        index = event.y - 1
-        if 0 <= index < len(self.profile.lanes):
+        index = self.lane_at(event.y)
+        if index is not None:
             app = self.app
             assert isinstance(app, ReportApp)
             app.select(self.profile.lanes[index].name)
