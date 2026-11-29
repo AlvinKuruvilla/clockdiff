@@ -19,7 +19,7 @@ from clockdiff.goduration import parse_go_duration
 from clockdiff.lanes import profile
 from clockdiff.model import Run
 from clockdiff.observe import ObserveError, observe
-from clockdiff.report import write_check, write_profile, write_summary
+from clockdiff.report import write_check, write_diff, write_profile, write_summary
 from clockdiff.runfile import FORMAT_VERSION, dumps, loads, to_run
 from clockdiff.viewer import ReportApp
 
@@ -229,28 +229,56 @@ def report(
     timeline, services ranked by cost, and one service's edges and moments.
     Piped, or with --stdio, it prints the text report.
     """
-    try:
-        text = run_file.read_text()
-    except OSError as err:
-        typer.echo(
-            f"clockdiff: cannot read {run_file}: {err.strerror}. "
-            "Record a run first with `clockdiff record`.",
-            err=True,
-        )
-        raise typer.Exit(EXIT_ERROR) from err
-
-    try:
-        doc = loads(text)
-    except ValidationError as err:
-        typer.echo(f"clockdiff: {_unreadable(run_file, err)}", err=True)
-        raise typer.Exit(EXIT_ERROR) from err
-
-    run = to_run(doc)
+    run = _load(run_file, "Record a run first with `clockdiff record`.")
     # A TUI written into a pipe is escape codes, not a report.
     if stdio or not _interactive():
         write_profile(sys.stdout, run)
         return
     ReportApp(profile(run)).run()
+
+
+@app.command()
+def diff(
+    before: Annotated[
+        Path, typer.Argument(metavar="BEFORE.JSON", help="The run to compare from.")
+    ] = Path(f"{DEFAULT_RUN_FILE}.old"),
+    after: Annotated[
+        Path, typer.Argument(metavar="AFTER.JSON", help="The run to compare to.")
+    ] = DEFAULT_RUN_FILE,
+) -> None:
+    """Compare two recorded runs, service by service.
+
+    With no files, compares the run `record` moved aside to clockdiff.json.old
+    with the latest, clockdiff.json, as `perf diff` compares perf.data.old with
+    perf.data.
+    """
+    hint = (
+        "`clockdiff record` keeps the previous run as clockdiff.json.old once "
+        "it has recorded twice."
+    )
+    write_diff(
+        sys.stdout, _load(before, hint), _load(after, hint), str(before), str(after)
+    )
+
+
+def _load(run_file: Path, hint: str) -> Run:
+    """Read a run file, or exit 2 saying what is wrong with it.
+
+    `hint` is the sentence appended to the error when the file cannot be read.
+    """
+    try:
+        text = run_file.read_text()
+    except OSError as err:
+        typer.echo(
+            f"clockdiff: cannot read {run_file}: {err.strerror}. {hint}",
+            err=True,
+        )
+        raise typer.Exit(EXIT_ERROR) from err
+    try:
+        return to_run(loads(text))
+    except ValidationError as err:
+        typer.echo(f"clockdiff: {_unreadable(run_file, err)}", err=True)
+        raise typer.Exit(EXIT_ERROR) from err
 
 
 def _interactive() -> bool:

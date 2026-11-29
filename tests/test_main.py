@@ -145,3 +145,26 @@ def test_report_says_what_is_wrong_with_a_file(
     result = runner.invoke(app, ["report", str(newer)])
     assert result.exit_code == 2
     assert "format version 2" in result.stderr
+
+
+def test_diff_compares_the_previous_run_with_the_latest_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The files record leaves behind: the run before in clockdiff.json.old,
+    # the latest in clockdiff.json. Swapped, every change has its sign
+    # flipped and the fix reads as a regression.
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    result = runner.invoke(app, ["diff"])
+    assert result.exit_code == 2
+    assert "clockdiff.json.old once it has recorded twice" in result.stderr
+
+    for side, name in (("before", "clockdiff.json.old"), ("after", "clockdiff.json")):
+        (tmp_path / name).write_text(
+            (FIXTURES / f"run_precogly_{side}.json").read_text()
+        )
+    result = runner.invoke(app, ["diff"])
+    assert result.exit_code == 0
+    assert "before  clockdiff.json.old" in result.stdout
+    assert "-4.78s" in result.stdout

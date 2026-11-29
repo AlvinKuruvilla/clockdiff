@@ -23,6 +23,7 @@ median gated service loses 6.6s this way.
 - [Reading the report](#reading-the-report)
 - [Finding it without running it](#finding-it-without-running-it)
 - [Recording](#recording)
+- [Comparing runs](#comparing-runs)
 - [Naming the files](#naming-the-files)
 - [Development](#development)
 
@@ -212,6 +213,41 @@ time, boot time and how long a dependent was held are all differences between
 recorded moments, so a reader computing them cannot disagree with the writer.
 The file carries a `version`, because the point of writing runs down is that
 whatever reads them can be replaced without touching what produces them.
+
+## Comparing runs
+
+`clockdiff diff` compares two recordings service by service. With no files it
+compares the run `record` moved aside with the latest, as `perf diff` compares
+`perf.data.old` with `perf.data`. This is precogly before and after giving
+`db`'s healthcheck a `start_period` and a 250ms `start_interval`:
+
+```console
+$ clockdiff diff
+before  clockdiff.json.old  (precogly, 2026-11-29 14:24:12)
+after   clockdiff.json  (precogly, 2026-11-29 14:25:21)
+
+                  before  after  change
+dead
+  db               4.85s   70ms  -4.78s  -98.5%
+ready at
+  backend         13.68s  8.76s  -4.92s  -36.0%
+  db               5.43s  630ms   -4.8s  -88.5%
+  frontend         6.52s  1.57s  -4.95s  -75.9%
+own
+  backend          7.68s   7.8s  +110ms   +1.5%
+  db               5.04s  270ms  -4.77s  -94.7%
+  frontend         390ms  440ms   +50ms  +12.6%
+blocked
+  backend          5.78s  750ms  -5.03s  -86.9%
+  frontend         5.86s  870ms  -4.99s  -85.2%
+  lmstudio-proxy   5.78s  750ms  -5.03s  -87.1%
+stack settled     13.68s  8.76s  -4.92s  -36.0%
+```
+
+A service whose outcome changed, such as `healthy → crashed`, is listed above
+the tables. A service missing from one run shows `—` on that side, not a
+change from zero. Each side is a single run, so `diff` prints every change as
+measured rather than judging which are noise.
 
 ## Naming the files
 
