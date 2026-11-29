@@ -273,8 +273,8 @@ _CRASH_LOG_LINES = 3
 _LOG_TAIL = 10
 
 # The labels compose puts on every container it creates.
-_PROJECT_LABEL = "com.docker.compose.project"
-_SERVICE_LABEL = "com.docker.compose.service"
+PROJECT_LABEL = "com.docker.compose.project"
+SERVICE_LABEL = "com.docker.compose.service"
 
 
 def already_running(api: docker.APIClient, project: str) -> list[str]:
@@ -296,14 +296,14 @@ def already_running(api: docker.APIClient, project: str) -> list[str]:
     try:
         containers = api.containers(
             filters={
-                "label": [f"{_PROJECT_LABEL}={project}", _SERVICE_LABEL],
+                "label": [f"{PROJECT_LABEL}={project}", SERVICE_LABEL],
                 "status": "running",
             }
         )
     except docker.errors.APIError:
         return []
     # Replicas from `scale` share a service name.
-    return sorted({c["Labels"][_SERVICE_LABEL] for c in containers})
+    return sorted({c["Labels"][SERVICE_LABEL] for c in containers})
 
 
 def resolve_exits(api: docker.APIClient, run: Run) -> None:
