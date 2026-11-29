@@ -15,10 +15,11 @@ authors = [
 ]
 dependencies = [
     "pydantic>=2.14.4",
+    "typer>=0.29.3",
 ]
 
 [project.scripts]
-clockdiff = "clockdiff.main:main"
+clockdiff = "clockdiff.main:app"
 
 [dependency-groups]
 dev = [
