@@ -36,6 +36,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, field_validator
 from pydantic.alias_generators import to_camel
 
+from clockdiff import model
 from clockdiff.model import Run
 
 FORMAT_VERSION: Literal[1] = 1
@@ -146,3 +147,47 @@ def loads(text: str) -> Document:
     file.
     """
     return Document.model_validate_json(text)
+
+
+def to_run(doc: Document) -> Run:
+    """Rebuild the measured run from its file form.
+
+    Every duration a report prints is computed from the `Run`, so reading a
+    file back through this gives the same report the run printed live.
+
+    One input to `Service.outcome` is not stored: `probe_pending`, set while
+    a prober has yet to report. The stored outcome recovers it exactly. The
+    flag can only turn an outcome into `pending`, and only once `finished`,
+    `declared_unhealthy` and `declared_healthy` have been ruled out, so
+    setting it where the file says `pending` and clearing it elsewhere
+    reproduces every outcome the writer computed.
+    """
+    run = Run(
+        project=doc.project,
+        t0=doc.started_at,
+        already_running=list(doc.already_running or []),
+        # The file is written once the run is over, whatever ended it.
+        all_started=True,
+    )
+    for record in doc.services:
+        service = run.service(record.name)
+        service.created = record.created
+        service.start = record.started
+        service.predicate_true = record.predicate_true
+        service.declared_healthy = record.declared_healthy
+        service.declared_unhealthy = record.declared_unhealthy
+        service.accepting = record.accepting
+        service.exited = record.exited
+        service.has_healthcheck = record.has_healthcheck
+        service.expects_port = record.expects_port
+        service.finished = record.exit_code is not None
+        service.exit_code = record.exit_code or 0
+        service.crash_log = list(record.crash_log or [])
+        service.probe_pending = record.outcome == model.Outcome.PENDING
+        service.set_depends_on(
+            [
+                model.Dependency(service=edge.service, condition=edge.condition)
+                for edge in record.depends_on or []
+            ]
+        )
+    return run

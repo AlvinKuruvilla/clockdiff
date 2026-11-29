@@ -4,7 +4,7 @@ clockdiff is a profiler for `docker compose up`. It finds the seconds a stack
 spends waiting on health probes that would already have passed.
 
 Docker fires a container's first health probe one full `interval` after it
-starts. A postgres ready in 530ms behind `interval: 5s` is declared unhealthy
+starts. A postgres ready in 780ms behind `interval: 5s` is declared unhealthy
 for the rest of those five seconds, and everything gated on
 `condition: service_healthy` waits it out. Across 254 real compose projects the
 median gated service loses 6.6s this way.
@@ -29,15 +29,19 @@ services:
       db:
         condition: service_healthy
 
-$ clockdiff up
-  api  blocked 5.71s on db, accepting connections 2.24s
-  db   ready 530ms, declared healthy 5.06s, 4.53s dead, accepting 740ms
+$ clockdiff record
+recorded demo: 2 services in 8.24s
+wrote clockdiff.json; read it with: clockdiff report clockdiff.json
+
+$ clockdiff report
+  api  blocked 5.68s on db, accepting connections 2.29s
+  db   ready 780ms, declared healthy 5.06s, 4.28s dead, accepting 950ms
 ```
 
-`db` was answering `pg_isready` 530ms in and Docker did not notice until 5.06s.
-Those 4.5 seconds are dead, and they do not stay on the row that caused them:
-`api` sat created but not started for 5.71s, then took 2.24s of its own. Fixing
-`db` takes roughly five seconds off the whole stack.
+`db` was answering `pg_isready` 780ms in and Docker did not notice until 5.06s.
+Those 4.3 seconds are dead, and they do not stay on the row that caused them:
+`api` sat created but not started for 5.68s, then took 2.29s of its own. Fixing
+`db` takes roughly four seconds off the whole stack.
 
 Readiness is measured rather than taken on trust. clockdiff runs each service's
 own `healthcheck.test` from the moment its container starts, so it knows when
@@ -101,20 +105,28 @@ uv tool install git+https://github.com/AlvinKuruvilla/clockdiff
 clockdiff reads compose files through `docker compose config`, so it needs the
 Docker CLI with the compose plugin on `PATH`.
 
-## Saving a run
+## Recording and reporting
 
-`clockdiff up --json` writes the run instead of reporting it, and
-`--export-json` writes it to a file while the report still prints:
+`clockdiff record` starts the stack and always writes the run to a file,
+`clockdiff.json` unless `-o` names another. A run costs whatever the stack
+takes to settle and its timings are not reproducible, so it is kept rather
+than printed and lost. The file already there moves to `clockdiff.json.old`,
+which keeps the run before a change to compare against. `clockdiff report`
+reads the file back, `clockdiff.json` unless given another:
 
 ```sh
-clockdiff up --json > run.json          # the run, nothing else
-clockdiff up --export-json run.json     # the report, and the run on disk
+clockdiff record                  # writes clockdiff.json
+clockdiff report                  # reads it
+clockdiff report clockdiff.json.old
 ```
 
-Prefer `--export-json` when you want both. A run costs whatever the stack
-takes to settle and its timings are not reproducible, so the second form
-cannot be had by running it again. The file is created before any container
-starts, so an unwritable path fails immediately rather than after the wait.
+A run that fails part-way, such as a service compose cannot start, is still
+written with everything measured up to the failure. A run interrupted with
+Ctrl-C writes nothing and leaves the previous file as it was. A directory that
+cannot be written fails before any container starts.
+
+Compose leaves a running container alone, so a service already up when
+`record` starts goes unmeasured. Bring the stack down between recordings.
 
 Timestamps are absolute and unrounded, and no derived duration is stored —
 dead time, boot time and how long a dependent was held are all differences
@@ -125,7 +137,7 @@ them.
 
 ## Naming the files
 
-Both subcommands take compose files three ways:
+`check` and `record` take compose files three ways:
 
 ```sh
 clockdiff check                              # discover, as compose does
@@ -143,5 +155,5 @@ project.
 Paths and `-f` cannot be combined, because the two would have to be ordered
 against each other and merge order decides which file wins.
 
-`up` needs a running daemon and starts your stack. `check` needs only the
-Docker CLI.
+`record` needs a running daemon and starts your stack. `check` needs only the
+Docker CLI, and `report` needs neither.

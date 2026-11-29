@@ -67,7 +67,10 @@ all 13 in one project. `Rahona-Hosting__secrets.yml` fails to load, and
   the same.
 - `check` exits 1 when it reports a finding, such as an inert
   `start_interval`, so it can gate a pre-commit hook. Load errors, bad usage
-  and a failed `up` exit 2.
+  and a failed `record` exit 2.
+- `record` prints a two-line summary, not the report. The run file is the one
+  place a run is read from, so `report` renders it the same whether the run
+  is a minute or a month old.
 - `start_interval` without a nonzero `start_period` has no effect: probing
   only uses the tight interval inside the start period.
 - `observe` passes no `since` to the event stream but still drops events for

@@ -4,8 +4,8 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from clockdiff.model import Condition, Dependency, Run
-from clockdiff.runfile import FORMAT_VERSION, dumps, loads
+from clockdiff.model import Condition, Dependency, Outcome, Run
+from clockdiff.runfile import FORMAT_VERSION, dumps, loads, to_run
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -91,3 +91,32 @@ def test_reads_a_go_run_file_with_no_services() -> None:
     doc = loads((FIXTURES / "run_go_empty.json").read_text())
 
     assert doc.services == []
+
+
+def test_to_run_rebuilds_every_outcome_the_writer_computed() -> None:
+    # `report` renders a run read back from disk, so each stored outcome has
+    # to come out of the rebuilt model unchanged. The storefront fixture has
+    # one service of each outcome; Go's report.WriteJSON wrote it.
+    doc = loads((FIXTURES / "run_go_storefront.json").read_text())
+
+    run = to_run(doc)
+
+    assert {name: s.outcome.value for name, s in run.services.items()} == {
+        record.name: record.outcome for record in doc.services
+    }
+    assert {record.outcome for record in doc.services} == {o.value for o in Outcome}
+
+
+def test_to_run_keeps_a_service_whose_prober_never_reported_pending() -> None:
+    # The run ended while this service's prober was still inspecting it, so
+    # nothing yet said whether it had a healthcheck. The file does not store
+    # that flag; rebuilt without it, the service reads as having nothing to
+    # measure readiness by.
+    run = Run(project="demo", t0=START)
+    api = run.service("api")
+    api.start, api.probe_pending = at(0), True
+    assert api.outcome is Outcome.PENDING
+
+    rebuilt = to_run(loads(dumps(run)))
+
+    assert rebuilt.services["api"].outcome is Outcome.PENDING

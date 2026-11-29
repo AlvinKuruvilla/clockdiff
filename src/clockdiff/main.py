@@ -4,21 +4,22 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from pathlib import Path
-from typing import Annotated, TextIO
+from typing import Annotated
 
 import docker.errors
 import typer
-from rich.console import Console
-from rich.json import JSON
+from pydantic import ValidationError
 
 from clockdiff.check import find_inert_start_intervals, summarize
 from clockdiff.compose import ComposeError, load_project
 from clockdiff.engine import connect
 from clockdiff.goduration import parse_go_duration
+from clockdiff.model import Run
 from clockdiff.observe import ObserveError, observe
-from clockdiff.report import write_check, write_profile
-from clockdiff.runfile import dumps
+from clockdiff.report import write_check, write_profile, write_summary
+from clockdiff.runfile import FORMAT_VERSION, dumps, loads, to_run
 
 # Exit statuses
 #
@@ -46,7 +47,7 @@ def _root() -> None:
     # parsing.
 
 
-# Compose file arguments, shared so `check` and `up` parse them identically.
+# Compose file arguments, shared so `check` and `record` parse them identically.
 _Paths = Annotated[
     list[Path] | None,
     typer.Argument(metavar="COMPOSE.YML", show_default=False),
@@ -104,10 +105,23 @@ def check(paths: _Paths = None, files: _Files = None) -> None:
         raise typer.Exit(EXIT_FINDINGS)
 
 
+# The file `record` writes and `report` reads when neither is told otherwise,
+# in the working directory, as `perf record` writes perf.data.
+DEFAULT_RUN_FILE = Path("clockdiff.json")
+
+
 @app.command()
-def up(
+def record(
     paths: _Paths = None,
     files: _Files = None,
+    output: Annotated[
+        Path,
+        typer.Option(
+            "-o",
+            "--output",
+            help="Where to write the run. An existing file there moves to .old.",
+        ),
+    ] = DEFAULT_RUN_FILE,
     timeout: Annotated[
         str, typer.Option(help="Give up if the stack has not settled (Go duration).")
     ] = "2m",
@@ -120,24 +134,13 @@ def up(
             show_default=False,
         ),
     ] = None,
-    as_json: Annotated[
-        bool, typer.Option("--json", help="Write the run file instead of a report.")
-    ] = False,
-    export_json: Annotated[
-        Path | None,
-        typer.Option(
-            "--export-json",
-            metavar="PATH",
-            help="Also write the run file to PATH.",
-            show_default=False,
-        ),
-    ] = None,
 ) -> None:
-    """Start the stack and measure where its startup went.
+    """Start the stack and record where its startup went.
 
     Each service's own healthcheck is run out-of-band from the moment its
     container starts, so readiness is known independently of when Docker gets
-    round to noticing it. The difference is dead time.
+    round to noticing it. The difference is dead time. Read the run with
+    `clockdiff report`.
     """
     named = _named_files(paths, files)
     try:
@@ -145,18 +148,44 @@ def up(
     except ValueError as err:
         raise typer.BadParameter(str(err), param_hint="'--timeout'") from err
 
-    # Exporting is not `--json > run.json`: the report still prints, and a
-    # run costs however long the stack takes to settle, so the two cannot be
-    # had by running it twice. The file is opened before anything starts: a
-    # path that cannot be written fails now, not after the wait.
-    export: TextIO | None = None
-    if export_json is not None:
-        try:
-            export = export_json.open("w")
-        except OSError as err:
-            typer.echo(f"clockdiff: cannot write {export_json}: {err}", err=True)
-            raise typer.Exit(EXIT_ERROR) from err
+    # A run costs however long the stack takes to settle and cannot be
+    # repeated exactly, so it is always written, and the place it goes is
+    # claimed before anything starts: a directory that cannot be written
+    # fails now, not after the wait. The run lands in this staging file and
+    # is renamed over `output` only once complete, so an interrupted run
+    # leaves the previous file whole.
+    try:
+        handle, name = tempfile.mkstemp(
+            dir=output.absolute().parent, prefix=f".{output.name}.", suffix=".tmp"
+        )
+    except OSError as err:
+        typer.echo(f"clockdiff: cannot write {output}: {err.strerror}", err=True)
+        raise typer.Exit(EXIT_ERROR) from err
+    os.close(handle)
+    staging = Path(name)
 
+    try:
+        run, failure = _observe(named, project_name, deadline.total_seconds())
+        staging.write_text(dumps(run))
+        previous = output.with_name(f"{output.name}.old")
+        kept = output.exists()
+        if kept:
+            output.replace(previous)
+        staging.replace(output)
+    finally:
+        staging.unlink(missing_ok=True)
+
+    write_summary(sys.stdout, run, output, previous if kept else None)
+    if failure is not None:
+        typer.echo(f"clockdiff: {failure}", err=True)
+        raise typer.Exit(EXIT_ERROR)
+
+
+def _observe(
+    named: list[Path], project_name: str | None, timeout: float
+) -> tuple[Run, ObserveError | None]:
+    # A run can fail and still have measured most of the stack, so a failure
+    # comes back beside the run instead of replacing it.
     try:
         project = load_project(named, cwd=Path.cwd())
     except ComposeError as err:
@@ -173,43 +202,50 @@ def up(
         )
         raise typer.Exit(EXIT_ERROR) from err
 
-    # A run can fail and still have measured most of the stack, so what it
-    # managed is printed before the failure is reported.
-    failure: ObserveError | None = None
     try:
         run = observe(
-            api,
-            named,
-            project_name or project.name,
-            cwd=Path.cwd(),
-            timeout=deadline.total_seconds(),
+            api, named, project_name or project.name, cwd=Path.cwd(), timeout=timeout
         )
     except ObserveError as err:
-        run, failure = err.run, err
-
-    text = dumps(run)
-    if as_json:
-        _write_json(text)
-    else:
-        write_profile(sys.stdout, run)
-
-    if export is not None:
-        # Closed explicitly: a write that only fails on flush would otherwise
-        # be silent.
-        with export:
-            export.write(text)
-
-    if failure is not None:
-        typer.echo(f"clockdiff: {failure}", err=True)
-        raise typer.Exit(EXIT_ERROR)
+        return err.run, err
+    return run, None
 
 
-def _write_json(text: str) -> None:
-    # A run file exists to be piped into jq, a file or a viewer, where escape
-    # sequences are corruption. Colour is only for a terminal, and rich
-    # withholds it under NO_COLOR. soft_wrap keeps each line whole at any
-    # terminal width.
-    if sys.stdout.isatty() and "NO_COLOR" not in os.environ:
-        Console().print(JSON(text), soft_wrap=True)
-    else:
-        sys.stdout.write(text)
+@app.command()
+def report(
+    run_file: Annotated[
+        Path, typer.Argument(metavar="RUN.JSON", help="A file `record` wrote.")
+    ] = DEFAULT_RUN_FILE,
+) -> None:
+    """Print where a recorded run's startup went."""
+    try:
+        text = run_file.read_text()
+    except OSError as err:
+        typer.echo(
+            f"clockdiff: cannot read {run_file}: {err.strerror}. "
+            "Record a run first with `clockdiff record`.",
+            err=True,
+        )
+        raise typer.Exit(EXIT_ERROR) from err
+
+    try:
+        doc = loads(text)
+    except ValidationError as err:
+        typer.echo(f"clockdiff: {_unreadable(run_file, err)}", err=True)
+        raise typer.Exit(EXIT_ERROR) from err
+
+    write_profile(sys.stdout, to_run(doc))
+
+
+def _unreadable(run_file: Path, err: ValidationError) -> str:
+    # A version mismatch is the one failure with a known remedy, so it is
+    # named; anything else is pydantic's own account of the first problem.
+    for problem in err.errors():
+        if problem["loc"] == ("version",):
+            return (
+                f"{run_file} is run file format version {problem['input']!r}, "
+                f"and this clockdiff reads version {FORMAT_VERSION}."
+            )
+    first = err.errors()[0]
+    where = ".".join(str(part) for part in first["loc"]) or "the top level"
+    return f"{run_file} is not a run file. At {where}: {first['msg']}."

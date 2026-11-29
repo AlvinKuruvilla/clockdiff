@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import TextIO
 
 from clockdiff.check import Finding, Summary
@@ -68,6 +69,47 @@ def _undecided(summary: Summary) -> str:
 
 def _count(n: int, noun: str) -> str:
     return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def write_summary(out: TextIO, run: Run, written: Path, previous: Path | None) -> None:
+    """Say what `record` captured and where it went, in two lines.
+
+    The full report is `clockdiff report`'s job. Recording stays brief, as a
+    profiler's record step does, so the file is the one place the run is read
+    from.
+    """
+    settled = _last_moment(run)
+    took = "" if settled is None else f" in {_short(settled - run.t0)}"
+    skipped = [name for name in run.already_running if name not in run.services]
+    unmeasured = (
+        f", {_count(len(skipped), 'service')} already running and not measured"
+        if skipped
+        else ""
+    )
+    out.write(
+        f"recorded {run.project}: {_count(len(run.services), 'service')}"
+        f"{took}{unmeasured}\n"
+    )
+    moved = f" (the previous run is now {previous})" if previous else ""
+    out.write(f"wrote {written}{moved}; read it with: clockdiff report {written}\n")
+
+
+def _last_moment(run: Run) -> datetime | None:
+    moments = [
+        moment
+        for service in run.services.values()
+        for moment in (
+            service.created,
+            service.start,
+            service.predicate_true,
+            service.declared_healthy,
+            service.declared_unhealthy,
+            service.accepting,
+            service.exited,
+        )
+        if moment is not None
+    ]
+    return max(moments, default=None)
 
 
 def write_profile(out: TextIO, run: Run) -> None:
